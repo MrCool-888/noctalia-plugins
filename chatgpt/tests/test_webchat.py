@@ -1,0 +1,317 @@
+"""Exercise real WebKit against offline, synthetic composer controls only."""
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import webchat as w
+from webchat import GLib, Gtk, WebKit2
+
+
+class Composer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.win = Gtk.OffscreenWindow()
+        cls.win.set_default_size(858, 479)
+        cls.view = WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
+        cls.view.get_settings().set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER)
+        w.install_mask(cls.view)
+        cls.win.add(cls.view)
+        cls.win.show_all()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win.destroy()
+
+    def exercise(self, model, effort, draft="", url=w.URL):
+        html = f"""<form onsubmit="return false">
+        <button>{model}</button><button>{effort}</button>
+        <textarea id="prompt-textarea">{draft}</textarea>
+        <button type="button" data-testid="send-button"
+            onclick="this.dataset.clicks = Number(this.dataset.clicks || 0) + 1">Send</button>
+        </form><p>GPT-6.2 Sol Instant</p>"""
+        question = 'Hello "🌎" & \x3cscript>title\x3c/script>'
+        attempt = w.SCRIPT + "(" + json.dumps(question) + ")"
+        script = f"""(() => {{
+            const ask = () => {attempt};
+            return JSON.stringify([ask(), ask(), ask(),
+                document.querySelector('textarea').value,
+                document.querySelector('[data-testid]').dataset.clicks || '0']);
+        }})()"""
+        return self.evaluate(html, script, url), question
+
+    def evaluate(self, html, script, url=w.URL):
+        results = []
+        loop = GLib.MainLoop()
+
+        def done(view, result):
+            try:
+                results.append(json.loads(view.evaluate_javascript_finish(result).to_string()))
+            finally:
+                loop.quit()
+
+        listener = None
+        if html is None:
+            self.view.evaluate_javascript(script, -1, "noctalia", None, None, done)
+        else:
+            def loaded(view, event):
+                if event == WebKit2.LoadEvent.FINISHED:
+                    view.evaluate_javascript(script, -1, "noctalia", None, None, done)
+
+            listener = self.view.connect("load-changed", loaded)
+            self.view.load_html(html, url)
+        timeout = GLib.timeout_add_seconds(5, loop.quit)
+        loop.run()
+        if listener is not None:
+            self.view.disconnect(listener)
+        if results:
+            GLib.source_remove(timeout)
+        self.assertTrue(results)
+        return results[0]
+
+    def test_answer_mask_starts_closed_and_reveals_only_answer(self):
+        page = """<main>
+          <button id="composer-control">Composer</button>
+          <div data-message-role="user">Current question</div>
+          <div data-message-role="assistant" id="answer">Current answer</div>
+          <div data-message-role="user" id="later-user">Later question</div>
+          <div data-message-role="assistant" id="later-answer">Later answer</div>
+        </main>"""
+        script = """(() => {
+          const style = element => getComputedStyle(element).visibility;
+          const before = getComputedStyle(document.documentElement).opacity;
+          const shown = """ + w.PRESENT + """;
+          const first = [shown, getComputedStyle(document.documentElement).opacity,
+            style(document.querySelector('#answer')), style(document.querySelector('#composer-control')),
+            style(document.querySelector('#later-user')), style(document.querySelector('#later-answer'))];
+          const added = document.createElement('div');
+          added.id = 'dynamic-user'; added.dataset.messageRole = 'user'; added.textContent = 'New question';
+          document.querySelector('main').append(added);
+          const addedAnswer = document.createElement('div');
+          addedAnswer.id = 'dynamic-answer'; addedAnswer.dataset.messageRole = 'assistant';
+          addedAnswer.textContent = 'Another answer'; document.querySelector('main').append(addedAnswer);
+          const addedControl = document.createElement('button');
+          addedControl.id = 'dynamic-control'; addedControl.textContent = 'New control';
+          document.querySelector('main').append(addedControl);
+          const again = """ + w.PRESENT + """;
+          return JSON.stringify([before, first, again,
+            style(added), style(addedAnswer), style(addedControl),
+            style(document.querySelector('#answer'))]);
+        })()"""
+        self.assertEqual(self.evaluate(page, script), ["0", [True, "1", "visible", "hidden", "hidden", "hidden"],
+                                                       True, "hidden", "hidden", "hidden", "visible"])
+
+    def test_answer_mask_shows_guest_and_signed_in_answers(self):
+        for html in [
+            '<main><div data-message-role="assistant">Guest answer</div></main>',
+            '<main><div data-message-author-role="assistant">Signed in answer</div></main>',
+        ]:
+            script = ("JSON.stringify([" + w.PRESENT +
+                      ", getComputedStyle(document.documentElement).opacity, " +
+                      "getComputedStyle(document.querySelector('main div')).visibility])")
+            self.assertEqual(self.evaluate(html, script),
+                [True, "1", "visible"])
+
+    def test_present_is_false_without_installed_mask(self):
+        view = WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
+        view.get_settings().set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER)
+        self.view, old_view = view, self.view
+        try:
+            self.assertFalse(self.evaluate('<main><div data-message-role="assistant">Answer</div></main>',
+                                           "JSON.stringify(" + w.PRESENT + ")"))
+        finally:
+            self.view = old_view
+            view.destroy()
+
+    def test_preload_never_touches_or_submits_a_draft(self):
+        for controls in ["<button>Log in</button>", "<button>GPT-6.2 Sol</button><button>Instant</button>"]:
+            for draft in ["", "Already here"]:
+                html = f"""<form>{controls}<textarea id="prompt-textarea">{draft}</textarea>
+                    <button type="button" aria-label="Send" onclick="this.id='sent'">Send</button></form>"""
+                script = f"""(() => {{
+                    const check = () => {w.SCRIPT}(null);
+                    return JSON.stringify([check(), check(), document.querySelector("textarea").value,
+                                           !!document.getElementById("sent")]);
+                }})()"""
+                self.assertEqual(self.evaluate(html, script), ["ready", "ready", draft, False])
+
+    def test_one_click(self):
+        for model in ("GPT-6.2 Sol", "GPT‑6.2"):
+            data, question = self.exercise(model, "Instant")
+            self.assertEqual(data, ["filled", "sol", "sol", question, "1"])
+
+    def test_signed_out(self):
+        data, question = self.exercise("Log in", "")
+        self.assertEqual(data, ["filled", "guest", "guest", question, "1"])
+
+    def compact(self, selected, effort="Instant", popup=""):
+        # The closed control has no model name. The checked radio may be Default.
+        html = f"""
+        <form onsubmit="return false">
+          <button type="button" aria-label="Select ChatGPT model" aria-expanded="false"
+            aria-controls="picker" onclick="this.setAttribute('aria-expanded','true');
+            document.getElementById('picker').hidden=false">Instant</button>
+          <div role="textbox" contenteditable="true"></div>
+          <button type="button" aria-label="Send" onclick="this.dataset.sent =
+            Number(this.dataset.sent || 0) + 1">Send</button>
+        </form>
+        <div role="menu" id="picker" hidden onkeydown="if(event.key==='Escape'){{
+            this.hidden=true;
+            document.querySelector('button').setAttribute('aria-expanded','false');
+        }}">
+            <div role="menuitem" aria-label="Select model">{selected}<br>{effort}</div>
+            <div role="menuitemradio" aria-checked="true">Default</div>
+            <div role="menuitemradio" aria-checked="false">GPT-6.2 Sol Instant</div>
+        </div>{popup}"""
+        script = f"""(() => {{
+            const ask = () => {w.SCRIPT}("test");
+            const states = [];
+            for(let i=0;i<5;i++) {{
+                const state = ask();
+                states.push(state);
+                if (["wrong-model","dialog"].includes(state)) break;
+            }}
+            return JSON.stringify([states, document.querySelector('[role=textbox]').innerText,
+                document.querySelector('[aria-label=Send]').dataset.sent || '0',
+                document.getElementById('picker').hidden]);
+        }})()"""
+        return self.evaluate(html, script)
+
+    def test_compact_signed_in_picker(self):
+        for model in ("6.2 Sol", "GPT‑6.2 Sol"):
+            self.assertEqual(self.compact(model),
+                             [["checking", "checking", "filled", "sol", "sol"], "test", "1", True])
+
+    def test_never_selects_an_unverified_option(self):
+        for model, level in [("6.3 Astra", "Instant"), ("6.2 Sol", "High"), ("6.2 Sol Work", "Instant")]:
+            self.assertEqual(self.compact(model, level),
+                             [["checking", "wrong-model"], "", "0", True])
+
+    def test_modal(self):
+        popup = '<div role="dialog" aria-modal="true">Sign in</div>'
+        self.assertEqual(self.compact("6.2 Sol", popup=popup), [["dialog"], "", "0", True])
+
+    def test_reply_surfaces(self):
+        for html in [
+            '<div data-chatgpt-assistant-response><div data-response-body><p>Sample</p></div></div>',
+            '<li data-message-role="assistant"><p>Sample</p></li>',
+            '<div data-message-author-role="assistant">Sample</div>',
+        ]:
+            page = '<main><div data-message-role="user">Question</div>' + html + '</main>'
+            self.assertTrue(self.evaluate(page, "JSON.stringify(" + w.PRESENT + ")"))
+        self.assertFalse(self.evaluate('<main><div data-response-body>Question</div></main>',
+                                       "JSON.stringify(" + w.PRESENT + ")"))
+
+    def test_streaming_reply_is_visible_before_completion_and_keeps_position(self):
+        page = """<main><button>Hidden composer</button>
+            <div data-turn-response data-local-conversation-final-assistant>
+                <div data-chatgpt-assistant-response id="assistant">
+                    <div data-dil-response><div style="height:1500px">Streaming</div></div>
+                </div>
+            </div></main>"""
+        script = """(() => {
+            const shown = """ + w.PRESENT + """;
+            const reply = document.querySelector('[data-noctalia-answer]');
+            reply.scrollTop = 320;
+            reply.dispatchEvent(new Event("scroll"));
+            return JSON.stringify([shown, getComputedStyle(reply).visibility,
+              getComputedStyle(document.querySelector('button')).visibility, reply.scrollTop]);
+        })()"""
+        self.assertEqual(self.evaluate(page, script), [True, "visible", "hidden", 320])
+        self.assertTrue(self.evaluate(None, """(() => {
+            const final = document.createElement('div');
+            final.setAttribute('data-response-body', '');
+            final.innerHTML = '<div style="height:1800px">Complete</div>';
+            document.querySelector('#assistant').replaceChildren(final);
+            return JSON.stringify(true);
+        })()"""))
+        # No repeated PRESENT call. WebKit must switch to the new node itself.
+        self.assertEqual(self.evaluate(None, """(() => {
+            const final = document.querySelector('[data-response-body]');
+            return JSON.stringify([final.hasAttribute('data-noctalia-answer'),
+                getComputedStyle(final).visibility, final.scrollTop,
+                getComputedStyle(document.querySelector('button')).visibility]);
+        })()"""), [True, "visible", 320, "hidden"])
+
+    def test_unrelated_streaming_content_stays_hidden(self):
+        for html in [
+            '<div data-dil-response>Question</div>',
+            '<div data-chatgpt-assistant-response><div data-dil-response>Other</div></div>',
+            '<div data-turn-response data-local-conversation-final-assistant>'
+            '<div data-chatgpt-assistant-response><div data-dil-response></div></div></div>',
+        ]:
+            script = ("JSON.stringify([" + w.PRESENT +
+                      ", getComputedStyle(document.documentElement).opacity])")
+            self.assertEqual(self.evaluate('<main>' + html + '</main>', script), [False, "0"])
+
+    def test_scrolls_the_masked_reply_without_moving_the_page(self):
+        rows = "".join(f'<div id="line-{i}" style="height:48px">Line {i}</div>' for i in range(24))
+        page = f'''<main><div data-message-role="user" id="question">Question</div>
+          <div data-message-role="assistant" id="answer">{rows}</div>
+          <button id="control">Hidden composer control</button></main>'''
+        self.assertTrue(self.evaluate(page, "JSON.stringify(" + w.PRESENT + ")"))
+
+        result = w.Result.__new__(w.Result)
+        result.visible, result.finished = True, False
+        directions = (w.Gdk.ScrollDirection.UP, w.Gdk.ScrollDirection.DOWN,
+                      w.Gdk.ScrollDirection.SMOOTH)
+
+        def scroll(direction, dx=0, dy=0):
+            event = SimpleNamespace(direction=direction,
+                                    get_scroll_deltas=lambda: (True, dx, dy))
+            return result.scroll(self.view, event)
+
+        def state():
+            return self.evaluate(None, """JSON.stringify((() => {
+              const answer = document.querySelector('[data-noctalia-answer]');
+              const last = document.querySelector('#line-23').getBoundingClientRect();
+              return [answer.scrollTop, answer.scrollHeight, answer.clientHeight,
+                document.documentElement.scrollTop, document.body.scrollTop,
+                getComputedStyle(document.querySelector('#control')).visibility,
+                last.bottom <= answer.clientHeight && last.top >= 0];
+            })())""")
+
+        initial = state()
+        self.assertGreater(initial[1], initial[2])
+        self.assertEqual(initial[0], 0)
+        self.assertEqual(initial[5], "hidden")
+
+        for _ in range(48):
+            scroll(directions[1])
+        bottom = state()
+        self.assertGreater(bottom[0], 0)
+        self.assertTrue(bottom[6], "the final synthetic answer row should be visible")
+        self.assertEqual(bottom[3:5], [0, 0], "the outer document must stay fixed")
+
+        for _ in range(48):
+            scroll(directions[0])
+        top = state()
+        self.assertEqual(top[0], 0)
+        self.assertEqual(top[3:5], [0, 0])
+
+        self.assertTrue(scroll(directions[2], 0, 120))
+        smooth_down = state()[0]
+        self.assertGreater(smooth_down, 0)
+        before_horizontal = state()[0]
+        self.assertFalse(scroll(directions[2], 120, 0))
+        self.assertEqual(state()[0], before_horizontal)
+
+    def test_deny_ambiguous(self):
+        for model, level in [("GPT-6.2 Astra", "Instant"), ("GPT-6.2 Sol Work", "Instant"),
+                             ("GPT-6.2 Sol", "High"), ("Default", "Instant"), ("Log in", "GPT-6.2 Sol Instant"), ("", ""),
+                             ("GPT-6.2 Sol", "Instant / Medium")]:
+            data, _ = self.exercise(model, level)
+            self.assertEqual(data, ["choose"] * 3 + ["", "0"], (model, level))
+
+    def test_site_and_draft(self):
+        for url in ["https://example.org/", "https://chatgpt.com/c/example"]:
+            data, _ = self.exercise("GPT-6.2 Sol", "Instant", url=url)
+            self.assertEqual(data, ["other"] * 3 + ["", "0"])
+        data, _ = self.exercise("GPT-6.2 Sol", "Instant", draft="Existing")
+        self.assertEqual(data, ["draft"] * 3 + ["Existing", "0"])
+
+
+if __name__ == "__main__":
+    unittest.main()

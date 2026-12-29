@@ -1,0 +1,36 @@
+/* Every result frame starts masked, including first paint and navigation.
+   Opacity leaves the offscreen controls usable for the model check. */
+html {
+    --noctalia-mask: ready !important;
+    opacity: 0 !important;
+    transition: none !important;
+}
+html[data-noctalia-present] { opacity: 1 !important; }
+html[data-noctalia-present], html[data-noctalia-present] body {
+    background: #000 !important; overflow: hidden !important; color-scheme: dark !important;
+}
+html[data-noctalia-present] body, html[data-noctalia-present] body * {
+    visibility: hidden !important; pointer-events: none !important; transition: none !important;
+}
+body *:has([data-noctalia-answer]) {
+    transform: none !important; contain: none !important; filter: none !important;
+    overflow: visible !important; clip-path: none !important; perspective: none !important;
+}
+html[data-noctalia-present] body [data-noctalia-answer], html[data-noctalia-present] body [data-noctalia-answer] * {
+    visibility: visible !important; pointer-events: auto !important;
+    color: #eeeeee !important; font-family: system-ui, sans-serif !important;
+}
+html[data-noctalia-present] body [data-noctalia-answer] {
+    display: block !important; position: fixed !important; inset: 0 !important;
+    width: 100% !important; height: 100% !important; min-height: 0 !important;
+    max-width: none !important; max-height: none !important; box-sizing: border-box !important;
+    scroll-behavior: auto !important; overflow-anchor: none !important;
+    scrollbar-width: thin !important; scrollbar-color: #888 #181818 !important;
+    overflow: auto !important; z-index: 2147483647 !important; margin: 0 !important;
+    padding: 14px 20px !important; background: #000 !important; font-size: 17px !important;
+    line-height: 1.5 !important; overscroll-behavior: contain !important;
+}
+html[data-noctalia-present] body [data-noctalia-answer] :is(code,pre) { font-family: monospace !important; white-space: pre-wrap !important; }
+html[data-noctalia-present] body [data-noctalia-answer] a { text-decoration: underline !important; }
+html[data-noctalia-present] body [data-noctalia-answer] [data-assistant-message-actions] > :not([data-copy-message]),
+html[data-noctalia-present] body [data-noctalia-answer] > h4:first-child { display: none !important; }

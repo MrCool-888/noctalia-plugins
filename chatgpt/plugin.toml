@@ -1,0 +1,16 @@
+id = "landon/chatgpt"
+name = "ChatGPT"
+version = "1.3.0"
+plugin_api = 26
+author = "Landon"
+description = "Ask a question and read the answer inside the Noctalia launcher."
+icon = "brand-openai"
+tags = ["launcher", "search", "chat"]
+dependencies = ["python", "python-gobject", "gtk3", "webkit2gtk-4.1", "gtk-layer-shell", "hyprland"]
+
+[[launcher_provider]]
+id = "ask"
+entry = "provider.luau"
+prefix = "gpt"
+glyph = "brand-openai"
+include_in_global_search = false
