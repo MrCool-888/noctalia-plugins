@@ -17,7 +17,7 @@ local function render()
     local text = noctalia.string.trim(current)
     local rows = {}
     if status then
-        rows[1] = {id = "back", title = status.title, subtitle = status.detail, glyph = status.icon or "brand-openai", score = 100}
+        rows[1] = {id = submitted and "waiting" or "back", title = status.title, subtitle = status.detail, glyph = status.icon or "brand-openai", score = 100}
     else
         local state = ready and " · Ready" or (session and " · Loading…" or "")
         rows[1] = {id = text == "" and "hint" or "ask", title = "Ask ChatGPT" .. state,
@@ -79,7 +79,7 @@ local function ask(text)
     end
     submitted = true
     status = {title = ready and "Sending to ChatGPT…" or "Connecting to ChatGPT…",
-              detail = "Press Enter to cancel", icon = "loader"}
+              detail = "Escape to close", icon = "loader"}
 end
 
 function onQuery(query)

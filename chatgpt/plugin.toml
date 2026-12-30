@@ -1,9 +1,9 @@
 id = "landon/chatgpt"
 name = "ChatGPT"
-version = "1.3.0"
+version = "1.4.0"
 plugin_api = 26
 author = "Landon"
-description = "Ask a question and read the answer inside the Noctalia launcher."
+description = "Start a ChatGPT conversation from Noctalia, scroll through replies and ask follow-ups."
 icon = "brand-openai"
 tags = ["launcher", "search", "chat"]
 dependencies = ["python", "python-gobject", "gtk3", "webkit2gtk-4.1", "gtk-layer-shell", "hyprland"]

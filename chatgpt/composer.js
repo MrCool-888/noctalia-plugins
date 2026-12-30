@@ -1,7 +1,20 @@
-// Executed in a private WebKit world. Only inspect the controls on a new chat.
-(question => {
-    if (location.origin !== "https://chatgpt.com" || location.pathname !== "/")
+// Executed in a private WebKit world. Only continue the conversation started by this view.
+((question, turn = 0) => {
+    const path = location.pathname;
+    if (location.origin !== "https://chatgpt.com" ||
+        (path !== "/" && !(turn && /^\/c\/[\w-]+$/.test(path))))
         return "other";
+    if (turn && turn !== globalThis.launcherTurn) {
+        if (!globalThis.sentByLauncher || !globalThis.noctaliaReply ||
+            (globalThis.launcherPath !== path && globalThis.launcherPath !== "/")) return "other";
+        if (document.querySelector('[data-testid="stop-button"], button[aria-label="Stop streaming"]') ||
+            document.querySelector("[data-noctalia-answer][data-dil-response]")) return "busy";
+        globalThis.noctaliaReply.next();
+        document.querySelectorAll("[data-noctalia-verified-until]").forEach(
+            picker => delete picker.dataset.noctaliaVerifiedUntil);
+        globalThis.launcherTurn = turn;
+        globalThis.sentByLauncher = null;
+    }
     if (globalThis.sentByLauncher) return globalThis.sentByLauncher;
     const visible = e => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
     const editor = [...document.querySelectorAll(

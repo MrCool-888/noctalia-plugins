@@ -33,6 +33,10 @@ PRESENT = Path(__file__).with_name("answer.js").read_text()
 def install_mask(view):
     # Never map a surface that has painted the unfiltered page. Setup uses a
     # separate WebView without this stylesheet.
+    # Keep the isolated world alive between asynchronous evaluations.
+    view.get_user_content_manager().add_script(WebKit2.UserScript.new_for_world(
+        "globalThis.launcherTurn = 0", WebKit2.UserContentInjectedFrames.TOP_FRAME,
+        WebKit2.UserScriptInjectionTime.START, "noctalia", None, None))
     view.set_background_color(Gdk.RGBA(0, 0, 0, 1))
     view.get_user_content_manager().add_style_sheet(WebKit2.UserStyleSheet.new(
         STYLE, WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserStyleLevel.USER, None, None))
@@ -87,21 +91,33 @@ def place(window, location):
     display = Gdk.Display.get_default()
     monitors = [display.get_monitor(i) for i in range(display.get_n_monitors())]
     monitor = next(m for m in monitors if (m.get_geometry().x, m.get_geometry().y) == (output["x"], output["y"]))
-    # Full launcher layout. Leave navigation, the native status row and input uncovered.
+    # Match the launcher footprint with room for a header and follow-up field.
     scale = rect["h"] / 774
-    left, top, bottom = (round(n * scale) for n in (41, 155, 140))
+    left, top, bottom = (round(n * scale) for n in (41, 42, 42))
     x = rect["x"] - output["x"] + left
     y = rect["y"] - output["y"] + top
     Layer.init_for_window(window)
     Layer.set_namespace(window, "noctalia-chatgpt-answer")
     Layer.set_monitor(window, monitor)
     Layer.set_layer(window, Layer.Layer.OVERLAY)
-    Layer.set_keyboard_mode(window, Layer.KeyboardMode.NONE)
+    Layer.set_keyboard_mode(window, Layer.KeyboardMode.EXCLUSIVE)
     Layer.set_exclusive_zone(window, -1)
-    for edge, offset in ((Layer.Edge.TOP, y), (Layer.Edge.LEFT, x)):
+    for edge in (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT):
         Layer.set_anchor(window, edge, True)
-        Layer.set_margin(window, edge, offset)
-    window.set_size_request(rect["w"] - 2 * left, rect["h"] - top - bottom)
+    window.set_visual(window.get_screen().get_rgba_visual())
+    window.set_app_paintable(True)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, name="chat")
+    box.set_size_request(rect["w"] - 2 * left, rect["h"] - top - bottom)
+    box.set_halign(Gtk.Align.START)
+    box.set_valign(Gtk.Align.START)
+    box.set_margin_start(x)
+    box.set_margin_top(y)
+    css = Gtk.CssProvider()
+    css.load_from_data(b"#chat { background: #191919; color: white; border: 1px solid #555;"
+                       b" border-radius: 18px; padding: 14px; }")
+    box.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    window.add(box)
+    return box
 
 
 class Result:
@@ -109,7 +125,12 @@ class Result:
         self.path = path
         self.view = view
         self.window = Gtk.Window()
-        place(self.window, location)
+        self.box = place(self.window, location)
+        self.turn = 0
+        self.pending = False
+        self.window.connect("key-press-event", self.key)
+        self.window.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.window.connect("button-press-event", self.click)
         self.location = location
         self.model = None
         self.visible = False
@@ -121,7 +142,7 @@ class Result:
         self.ready = False
         self.composer = None
         self.host = Gtk.OffscreenWindow()
-        self.host.set_default_size(*self.window.get_size_request())
+        self.host.set_default_size(self.box.get_size_request()[0], self.box.get_size_request()[1] - 110)
         view.get_settings().set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER)
         install_mask(view)
         self.host.add(view)
@@ -138,9 +159,36 @@ class Result:
         GLib.timeout_add(200, self.watchdog)
         GLib.timeout_add(50, self.poll)
 
+    def key(self, window, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+    def click(self, window, event):
+        rect = self.box.get_allocation()
+        x, y = event.x_root, event.y_root
+        if not (rect.x <= x < rect.x + rect.width and rect.y <= y < rect.y + rect.height):
+            self.close()
+        return False
+
+    def follow_up(self, *_):
+        question = self.entry.get_text().strip()
+        if self.finished or self.pending or not self.entry.get_editable() or not question:
+            return
+        self.pending = True
+        self.turn += 1
+        self.model = None
+        self.composer = SCRIPT + "(" + json.dumps(question) + f", {self.turn})"
+        self.check_started = None
+        self.deadline = time.monotonic() + 18
+        self.label.set_text("Sending follow-up…")
+        self.entry.set_editable(False)
+        self.send.set_sensitive(False)
+        GLib.timeout_add(12, self.poll)
+
     def scroll(self, view, event):
-        # The launcher's input keeps keyboard focus. Route vertical gestures
-        # straight to the reply, bypassing the site's transcript scroller.
+        # Route vertical gestures to the reply, bypassing the site's transcript scroller.
         if not self.visible or self.finished:
             return False
         if event.direction == Gdk.ScrollDirection.SMOOTH:
@@ -159,15 +207,23 @@ class Result:
 
     def events(self, sock, condition):
         events = sock.recv(65536)
-        if not events or b"closelayer>>noctalia-panel" in events or b"openlayer>>noctalia-panel" in events:
+        if not events or b"openlayer>>noctalia-panel" in events or (
+                not self.visible and b"closelayer>>noctalia-panel" in events):
             self.close()
             return False
         return True
 
     def close(self, title="Ask ChatGPT", detail="Press Enter to return to your question."):
+        if self.visible and title != "Ask ChatGPT" and not self.finished:
+            self.pending = False
+            self.label.set_text(title + " · " + detail)
+            self.entry.set_editable(False)
+            self.send.set_sensitive(False)
+            return False
         if not self.finished:
             self.finished = True
-            report(title, detail, True)
+            if not self.visible:
+                report(title, detail, True)
             Gtk.main_quit()
         return False
 
@@ -185,9 +241,9 @@ class Result:
         return True
 
     def watchdog(self):
-        if self.finished or not self.path.exists():
+        if self.finished or (not self.visible and not self.path.exists()):
             return self.close()
-        if self.visible:
+        if self.visible and not self.pending:
             return True
         if time.monotonic() > self.deadline:
             if self.ready and self.composer is None:
@@ -198,12 +254,12 @@ class Result:
         return True
 
     def poll(self):
-        if self.finished or self.visible:
+        if self.finished or (self.visible and not self.pending):
             return False
         # A response may already be streaming during page loads.
         if self.waiting or not self.view.get_uri() or (not self.model and self.view.is_loading()):
             return True
-        if not self.path.exists():
+        if not self.visible and not self.path.exists():
             return self.close()
         if self.composer is None:
             # The marker is empty for the entire session. Only Enter creates
@@ -223,7 +279,7 @@ class Result:
                 return True
         # Poll faster only while advancing the short picker and send steps.
         sending = self.composer is not None and not self.model
-        GLib.timeout_add(12 if sending else 50, self.poll)
+        self.poll_timer = GLib.timeout_add(12 if sending else 50, self.poll)
         script = PRESENT if self.model else (self.composer or SCRIPT + "(null)")
         self.waiting = True
         self.view.evaluate_javascript(script, -1, "noctalia", None, None, self.checked)
@@ -231,7 +287,7 @@ class Result:
 
     def checked(self, view, result):
         self.waiting = False
-        if self.finished or not self.path.exists():
+        if self.finished or (not self.visible and not self.path.exists()):
             return
         try:
             value = view.evaluate_javascript_finish(result)
@@ -239,23 +295,39 @@ class Result:
             return
         if self.model:
             if value.to_boolean():
+                GLib.source_remove(self.poll_timer)
                 self.show()
             return
         state = value.to_string()
-        if state == "ready":
+        if state == "busy":
+            GLib.source_remove(self.poll_timer)
+            self.pending = False
+            self.entry.set_editable(True)
+            self.label.set_text("Still writing · Press Enter again when the reply is complete")
+            self.send.set_sensitive(True)
+        elif state == "ready":
             self.ready = True
             self.deadline = time.monotonic() + 90
             report("Ready", "Press Enter to send", ready=True)
         elif state in ("guest", "sol"):
             self.model = "Free · Signed out" if state == "guest" else "GPT-6.2 Sol · Instant"
             self.deadline = time.monotonic() + 50
-            report("Waiting for ChatGPT…", self.model + "   ·   Enter to cancel", icon="loader")
+            if self.visible:
+                self.entry.set_text("")
+                self.entry.set_editable(True)
+                self.entry.grab_focus()
+                self.label.set_text("Waiting for ChatGPT…")
+            else:
+                report("Waiting for ChatGPT…", self.model + "   ·   Escape to close", icon="loader")
         elif state == "wrong-model":
             self.close("No question sent", "Choose GPT-6.2 Sol and Instant in setup, or sign out to use Free.")
         elif state in ("choose", "checking", "dialog"):
             if self.check_started is None:
                 self.check_started = time.monotonic()
-                report("Checking ChatGPT model…", "Press Enter to cancel", icon="loader")
+                if self.visible:
+                    self.label.set_text("Checking ChatGPT model…")
+                else:
+                    report("Checking ChatGPT model…", "Escape to close", icon="loader")
             elif time.monotonic() - self.check_started > 4:
                 if state == "dialog":
                     self.close("ChatGPT needs attention", "Open setup to review the prompt from ChatGPT.")
@@ -267,17 +339,46 @@ class Result:
             self.close("No question sent", "Check your chat session in setup.")
 
     def show(self):
+        if self.visible:
+            self.pending = False
+            self.label.set_text("ChatGPT  ·  " + self.model)
+            self.send.set_sensitive(True)
+            return
         try:
             current = panel()
         except (OSError, subprocess.SubprocessError, ValueError):
             current = None
         if not current or current[1]["address"] != self.location[1]["address"]:
             return self.close()
+        # Noctalia grabs pointer input for its own surfaces. Release that
+        # grab before accepting clicks and scrolling in our chat surface.
         self.visible = True
         self.host.remove(self.view)
-        self.window.add(self.view)
+        self.view.set_can_focus(False)
+        header = Gtk.Box(spacing=8)
+        self.label = Gtk.Label(label="ChatGPT  ·  " + self.model, xalign=0, wrap=True)
+        header.pack_start(self.label, True, True, 0)
+        close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.BUTTON)
+        close.connect("clicked", lambda *_: self.close())
+        header.pack_end(close, False, False, 0)
+        self.box.pack_start(header, False, False, 0)
+        self.box.pack_start(self.view, True, True, 0)
+        footer = Gtk.Box(spacing=8)
+        self.entry = Gtk.Entry(placeholder_text="Ask a follow-up…")
+        self.entry.connect("activate", self.follow_up)
+        self.send = Gtk.Button(label="Send")
+        self.send.connect("clicked", self.follow_up)
+        footer.pack_start(self.entry, True, True, 0)
+        footer.pack_end(self.send, False, False, 0)
+        self.box.pack_end(footer, False, False, 0)
+        try:
+            subprocess.run(["noctalia", "msg", "panel-close", "launcher"],
+                           stdout=subprocess.DEVNULL, timeout=2, check=True)
+        except (OSError, subprocess.SubprocessError):
+            self.visible = False
+            return self.close("Could not open the chat panel", "Press Enter to go back.")
         self.window.show_all()
-        report("ChatGPT", self.model + "   ·   Scroll over the answer   ·   Enter to go back")
+        self.entry.grab_focus()
 
     def run(self):
         self.view.load_uri(URL)

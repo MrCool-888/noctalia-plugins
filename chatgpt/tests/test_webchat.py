@@ -298,6 +298,48 @@ class Composer(unittest.TestCase):
         self.assertFalse(scroll(directions[2], 120, 0))
         self.assertEqual(state()[0], before_horizontal)
 
+    def test_follow_up_reuses_chat_and_waits_for_a_new_answer(self):
+        page = """<main></main><form>
+            <button>GPT-6.2 Sol</button><button>Instant</button>
+            <textarea id="prompt-textarea"></textarea>
+            <button type="button" data-testid="send-button" onclick="
+                this.dataset.count = Number(this.dataset.count || 0) + 1;
+                document.querySelector('textarea').value = ''">Send</button></form>"""
+        def ask(text, turn):
+            return self.evaluate(None, "JSON.stringify(" + w.SCRIPT +
+                                 "(" + json.dumps(text) + f", {turn}))")
+
+        self.assertEqual(self.evaluate(page, "JSON.stringify(" + w.SCRIPT + "(null))"), "ready")
+        self.assertEqual(ask("first", 0), "filled")
+        self.assertEqual(ask("first", 0), "sol")
+        self.assertTrue(self.evaluate(None, """
+            history.replaceState(null, '', '/c/test-chat');
+            document.querySelector('main').innerHTML =
+                '<div data-message-role="assistant">First</div>';
+            document.querySelector('form').insertAdjacentHTML('beforeend',
+                '<button data-testid="stop-button">Stop</button>');
+            JSON.stringify(""" + w.PRESENT + ")"))
+        self.assertEqual(ask("next", 1), "busy")
+        self.assertTrue(self.evaluate(None, """
+            document.querySelector('[data-testid="stop-button"]').remove();
+            JSON.stringify(!!document.querySelector('[data-noctalia-answer]'))"""))
+        for turn in (1, 2):
+            self.assertEqual(ask("next", turn), "filled")
+            self.assertEqual(ask("next", turn), "sol")
+            self.assertEqual(ask("next", turn), "sol")
+            self.assertFalse(self.evaluate(None, "JSON.stringify(" + w.PRESENT + ")"))
+            self.assertEqual(self.evaluate(None, """
+                document.querySelector('main').insertAdjacentHTML('beforeend',
+                    '<div data-message-role="assistant">Next</div>');
+                JSON.stringify([""" + w.PRESENT + """,
+                    document.querySelector('[data-noctalia-answer]').textContent,
+                    document.querySelector('[data-testid]').dataset.count])"""),
+                [True, "Next", str(turn + 1)])
+        self.evaluate(None, """document.querySelector('form button').textContent = 'Other';
+            JSON.stringify(true)""")
+        self.assertEqual(ask("blocked", 3), "choose")
+        self.assertEqual(self.evaluate(None, "JSON.stringify(document.querySelector('textarea').value)"), "")
+
     def test_deny_ambiguous(self):
         for model, level in [("GPT-6.2 Astra", "Instant"), ("GPT-6.2 Sol Work", "Instant"),
                              ("GPT-6.2 Sol", "High"), ("Default", "Instant"), ("Log in", "GPT-6.2 Sol Instant"), ("", ""),

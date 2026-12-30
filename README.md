@@ -1,6 +1,6 @@
 # ChatGPT for Noctalia
 
-Ask ChatGPT from the Noctalia launcher with `/gpt` and scroll through the streaming reply inline. Use a guest session or sign in through the provider. No API key is required.
+Ask ChatGPT from the Noctalia launcher with `/gpt` and scroll through the streaming reply or send follow-ups in the same conversation. Use a guest session or sign in through the provider. No API key is required.
 
 ## Install
 
