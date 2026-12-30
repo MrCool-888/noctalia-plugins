@@ -84,7 +84,7 @@ class Composer(unittest.TestCase):
           const before = getComputedStyle(document.documentElement).opacity;
           const shown = """ + w.PRESENT + """;
           const first = [shown, getComputedStyle(document.documentElement).opacity,
-            style(document.querySelector('#answer')), style(document.querySelector('#composer-control')),
+            style(document.querySelector('[data-noctalia-answer]')), style(document.querySelector('#composer-control')),
             style(document.querySelector('#later-user')), style(document.querySelector('#later-answer'))];
           const added = document.createElement('div');
           added.id = 'dynamic-user'; added.dataset.messageRole = 'user'; added.textContent = 'New question';
@@ -98,7 +98,7 @@ class Composer(unittest.TestCase):
           const again = """ + w.PRESENT + """;
           return JSON.stringify([before, first, again,
             style(added), style(addedAnswer), style(addedControl),
-            style(document.querySelector('#answer'))]);
+            style(document.querySelector('[data-noctalia-answer]'))]);
         })()"""
         self.assertEqual(self.evaluate(page, script), ["0", [True, "1", "visible", "hidden", "hidden", "hidden"],
                                                        True, "hidden", "hidden", "hidden", "visible"])
@@ -110,7 +110,7 @@ class Composer(unittest.TestCase):
         ]:
             script = ("JSON.stringify([" + w.PRESENT +
                       ", getComputedStyle(document.documentElement).opacity, " +
-                      "getComputedStyle(document.querySelector('main div')).visibility])")
+                      "getComputedStyle(document.querySelector('[data-noctalia-answer]')).visibility])")
             self.assertEqual(self.evaluate(html, script),
                 [True, "1", "visible"])
 
@@ -208,9 +208,10 @@ class Composer(unittest.TestCase):
         page = """<main><button>Hidden composer</button>
             <div data-turn-response data-local-conversation-final-assistant>
                 <div data-chatgpt-assistant-response id="assistant">
-                    <div data-dil-response><div style="height:1500px">Streaming</div></div>
+                    <div data-dil-response><div>Streaming<br></div></div>
                 </div>
             </div></main>"""
+        page = page.replace("Streaming<br>", "Streaming<br>" * 80)
         script = """(() => {
             const shown = """ + w.PRESENT + """;
             const reply = document.querySelector('[data-noctalia-answer]');
@@ -223,14 +224,14 @@ class Composer(unittest.TestCase):
         self.assertTrue(self.evaluate(None, """(() => {
             const final = document.createElement('div');
             final.setAttribute('data-response-body', '');
-            final.innerHTML = '<div style="height:1800px">Complete</div>';
+            final.innerHTML = 'Complete<br>'.repeat(90);
             document.querySelector('#assistant').replaceChildren(final);
             return JSON.stringify(true);
         })()"""))
         # No repeated PRESENT call. WebKit must switch to the new node itself.
         self.assertEqual(self.evaluate(None, """(() => {
-            const final = document.querySelector('[data-response-body]');
-            return JSON.stringify([final.hasAttribute('data-noctalia-answer'),
+            const final = document.querySelector('[data-noctalia-answer]');
+            return JSON.stringify([final.textContent.startsWith('Complete'),
                 getComputedStyle(final).visibility, final.scrollTop,
                 getComputedStyle(document.querySelector('button')).visibility]);
         })()"""), [True, "visible", 320, "hidden"])
@@ -266,7 +267,7 @@ class Composer(unittest.TestCase):
         def state():
             return self.evaluate(None, """JSON.stringify((() => {
               const answer = document.querySelector('[data-noctalia-answer]');
-              const last = document.querySelector('#line-23').getBoundingClientRect();
+              const last = answer.querySelector('.noctalia-reply').lastElementChild.getBoundingClientRect();
               return [answer.scrollTop, answer.scrollHeight, answer.clientHeight,
                 document.documentElement.scrollTop, document.body.scrollTop,
                 getComputedStyle(document.querySelector('#control')).visibility,
@@ -315,7 +316,7 @@ class Composer(unittest.TestCase):
         self.assertTrue(self.evaluate(None, """
             history.replaceState(null, '', '/c/test-chat');
             document.querySelector('main').innerHTML =
-                '<div data-message-role="assistant">First</div>';
+                '<div data-message-role="assistant"><a href="/source" target="_blank">First</a></div>';
             document.querySelector('form').insertAdjacentHTML('beforeend',
                 '<button data-testid="stop-button">Stop</button>');
             JSON.stringify(""" + w.PRESENT + ")"))
@@ -329,12 +330,18 @@ class Composer(unittest.TestCase):
             self.assertEqual(ask("next", turn), "sol")
             self.assertFalse(self.evaluate(None, "JSON.stringify(" + w.PRESENT + ")"))
             self.assertEqual(self.evaluate(None, """
+                var thread = document.querySelector('[data-noctalia-answer]');
+                JSON.stringify([thread.querySelector('a').href,
+                    thread.lastElementChild.previousElementSibling.textContent,
+                    getComputedStyle(thread).visibility])"""),
+                ["https://chatgpt.com/source", "next", "visible"])
+            self.assertEqual(self.evaluate(None, """
                 document.querySelector('main').insertAdjacentHTML('beforeend',
                     '<div data-message-role="assistant">Next</div>');
                 JSON.stringify([""" + w.PRESENT + """,
-                    document.querySelector('[data-noctalia-answer]').textContent,
+                    Array.from(document.querySelector('[data-noctalia-answer]').children, e => e.textContent),
                     document.querySelector('[data-testid]').dataset.count])"""),
-                [True, "Next", str(turn + 1)])
+                [True, ["first", "First"] + ["next", "Next"] * turn, str(turn + 1)])
         self.evaluate(None, """document.querySelector('form button').textContent = 'Other';
             JSON.stringify(true)""")
         self.assertEqual(ask("blocked", 3), "choose")

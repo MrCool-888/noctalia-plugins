@@ -21,7 +21,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gdk, GLib, Gtk, GtkLayerShell as Layer, WebKit2
+from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell as Layer, WebKit2
 
 ROOT = Path(GLib.get_user_runtime_dir()) / "noctalia-chatgpt"
 URL = "https://chatgpt.com/"
@@ -228,12 +228,22 @@ class Result:
         return False
 
     def navigation(self, view, decision, kind):
-        if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
-            action = decision.get_navigation_action()
-            if action.get_navigation_type() == WebKit2.NavigationType.LINK_CLICKED:
-                decision.ignore()
-                return True
-        return False
+        if kind not in (WebKit2.PolicyDecisionType.NAVIGATION_ACTION,
+                        WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION):
+            return False
+        action = decision.get_navigation_action()
+        if action.get_navigation_type() != WebKit2.NavigationType.LINK_CLICKED:
+            return False
+        uri = action.get_request().get_uri()
+        decision.ignore()
+        if self.visible and not self.finished and action.is_user_gesture():
+            try:
+                target = urlsplit(uri)
+                if target.scheme in ("http", "https") and target.hostname:
+                    Gio.AppInfo.launch_default_for_uri(uri, None)
+            except (GLib.Error, ValueError):
+                self.label.set_text("Could not open the link in your browser")
+        return True
 
     def failed(self, view, event, uri, error):
         if not self.visible:

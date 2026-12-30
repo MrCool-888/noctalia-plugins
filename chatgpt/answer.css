@@ -9,12 +9,17 @@ html[data-noctalia-present] { opacity: 1 !important; }
 html[data-noctalia-present], html[data-noctalia-present] body {
     background: #000 !important; overflow: hidden !important; color-scheme: dark !important;
 }
-html[data-noctalia-present] body, html[data-noctalia-present] body * {
-    visibility: hidden !important; pointer-events: none !important; transition: none !important;
+html[data-noctalia-present]:not([data-noctalia-composing]) body,
+html[data-noctalia-present]:not([data-noctalia-composing]) body :not([data-noctalia-answer], [data-noctalia-answer] *) {
+    visibility: hidden !important;
 }
-body *:has([data-noctalia-answer]) {
-    transform: none !important; contain: none !important; filter: none !important;
-    overflow: visible !important; clip-path: none !important; perspective: none !important;
+html[data-noctalia-present] body, html[data-noctalia-present] body * {
+    pointer-events: none !important; transition: none !important;
+}
+/* Model verification needs the real controls laid out and visible to WebKit.
+   Keep them transparent and out of the pointer path behind the thread. */
+html[data-noctalia-composing] body > :not([data-noctalia-answer]) {
+    opacity: 0 !important;
 }
 html[data-noctalia-present] body [data-noctalia-answer], html[data-noctalia-present] body [data-noctalia-answer] * {
     visibility: visible !important; pointer-events: auto !important;
@@ -31,6 +36,20 @@ html[data-noctalia-present] body [data-noctalia-answer] {
     line-height: 1.5 !important; overscroll-behavior: contain !important;
 }
 html[data-noctalia-present] body [data-noctalia-answer] :is(code,pre) { font-family: monospace !important; white-space: pre-wrap !important; }
-html[data-noctalia-present] body [data-noctalia-answer] a { text-decoration: underline !important; }
-html[data-noctalia-present] body [data-noctalia-answer] [data-assistant-message-actions] > :not([data-copy-message]),
-html[data-noctalia-present] body [data-noctalia-answer] > h4:first-child { display: none !important; }
+html[data-noctalia-present] body [data-noctalia-answer] a {
+    color: #90caff !important; text-decoration: underline !important; cursor: pointer !important;
+}
+[data-noctalia-answer] { overflow-wrap: anywhere !important; }
+.noctalia-question {
+    width: fit-content !important; max-width: 85% !important; white-space: pre-wrap !important;
+    margin: 20px 0 16px auto !important; background: #292929 !important;
+    padding: 9px 15px !important; border-radius: 16px !important;
+}
+.noctalia-question:first-child { margin-top: 0 !important; }
+.noctalia-question:empty { display: none !important; }
+.noctalia-reply { padding-bottom: 12px !important; }
+.noctalia-reply + .noctalia-question { border-top: 1px solid #444 !important; }
+.noctalia-reply :is(ul, ol) { padding-inline-start: 1.5em !important; }
+.noctalia-reply ul { list-style: disc !important; }
+.noctalia-reply ol { list-style: decimal !important; }
+.noctalia-reply :is(p, pre, ul, ol, blockquote) { margin-block: 0.65em !important; }

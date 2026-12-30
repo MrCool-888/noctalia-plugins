@@ -1,5 +1,4 @@
-// Run in the isolated WebKit world. Keep the site's live nodes and return
-// only whether the masked answer is ready to display.
+// Keep a single scroll surface while the site replaces streaming responses.
 (() => {
     if (location.origin !== "https://chatgpt.com") return false;
     if (globalThis.noctaliaReply) return globalThis.noctaliaReply();
@@ -7,7 +6,10 @@
     const root = document.documentElement;
     if (getComputedStyle(root).getPropertyValue("--noctalia-mask").trim() !== "ready")
         return false;
-    let current = null, top = 0;
+    const thread = document.createElement("div");
+    thread.setAttribute("data-noctalia-answer", "");
+    thread.setAttribute("role", "log");
+    let current = null, reply = null;
     let previous = 0;
     function candidates() {
         const signed = [...document.querySelectorAll("main [data-chatgpt-assistant-response]")]
@@ -18,46 +20,73 @@
             '[data-message-role="assistant"], [data-message-author-role="assistant"], ' +
             'li:has(> [data-assistant-message-actions])')];
     }
-    function remember() {
-        if (this === current && current.isConnected) top = current.scrollTop;
+    // Copy readable markup only. Never duplicate site handlers, forms, IDs,
+    // model controls or selectors used to find the next response.
+    const tags = new Set("a b blockquote br code dd del div dl dt em h1 h2 h3 h4 h5 h6 hr i kbd li ol p pre s small span strong sub sup table tbody td th thead tr u ul".split(" "));
+    function copy(source, target) {
+        for (const node of source.childNodes) {
+            if (node.nodeType === Node.TEXT_NODE) {
+                target.append(node.data);
+                continue;
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE ||
+                node.matches('script, style, template, svg, form, input, [hidden], [aria-hidden=true], [data-assistant-message-actions]')) continue;
+            if (node.localName === "img") {
+                target.append(node.alt || "");
+                continue;
+            }
+            const link = node.matches("a[href]") && /^https?:$/.test(node.protocol);
+            const tag = tags.has(node.localName) && (node.localName !== "a" || link)
+                ? node.localName : "span";
+            const child = document.createElement(tag);
+            if (link) child.href = node.href;
+            if (tag === "ol") child.start = node.start;
+            copy(node, child);
+            target.append(child);
+        }
+    }
+    function appendQuestion() {
+        const question = document.createElement("div");
+        question.className = "noctalia-question";
+        question.textContent = globalThis.launcherQuestion || "";
+        reply = document.createElement("div");
+        reply.className = "noctalia-reply";
+        thread.append(question, reply);
+        thread.scrollTop = question.offsetTop - 14;
     }
     function present() {
-        // The signed-in site creates data-response-body only when done.
-        // During generation, restrict the match to the final assistant turn.
-        const answers = candidates();
-        const answer = answers[previous];
+        const answer = candidates()[previous];
         if (!answer || !answer.hasChildNodes()) return false;
-        if (answer !== current) {
-            if (current) {
-                current.removeEventListener("scroll", remember);
-                current.removeAttribute("data-noctalia-answer");
-            }
-            current = answer;
-            globalThis.launcherPath = location.pathname;
-            current.setAttribute("data-noctalia-answer", "");
-            root.setAttribute("data-noctalia-present", "");
-            current.scrollTop = top;
-            current.addEventListener("scroll", remember);
-        }
+        const fresh = !current;
+        if (!reply) appendQuestion();
+        current = answer;
+        globalThis.launcherPath = location.pathname;
+        const contents = document.createDocumentFragment();
+        copy(answer, contents);
+        reply.replaceChildren(contents);
+        if (!thread.isConnected) document.body.append(thread);
+        root.removeAttribute("data-noctalia-composing");
+        root.setAttribute("data-noctalia-present", "");
+        if (fresh) thread.scrollTop = reply.previousElementSibling.offsetTop - 14;
         return getComputedStyle(document.body).visibility === "hidden"
-            && getComputedStyle(current).visibility === "visible"
+            && getComputedStyle(thread).visibility === "visible"
             && getComputedStyle(root).opacity === "1";
     }
     if (!present()) return false;
     globalThis.noctaliaReply = present;
+    present.sent = appendQuestion;
+    present.streaming = () => current?.hasAttribute("data-dil-response");
     present.next = () => {
         previous = candidates().length;
-        current.removeEventListener("scroll", remember);
-        current.removeAttribute("data-noctalia-answer");
-        current = null;
-        top = 0;
-        // Restore the real composer for model verification under the opaque mask.
-        root.removeAttribute("data-noctalia-present");
+        current = reply = null;
+        root.setAttribute("data-noctalia-composing", "");
     };
-    // The site can replace the streaming subtree with the finished reply.
-    // Reattach the mask without opening another window or resetting the reader.
-    new MutationObserver(() => {
-        if (current && (!current.isConnected || current.hasAttribute("data-dil-response"))) present();
-    }).observe(root, {childList: true, subtree: true, attributes: true, attributeFilter: ["data-response-body"]});
+    new MutationObserver(changes => {
+        if (!current) return;
+        const updated = changes.some(change => !thread.contains(change.target) &&
+            (current.contains(change.target) || present.streaming()));
+        if (!current.isConnected || updated) present();
+    }).observe(root, {childList: true, subtree: true, characterData: true,
+        attributes: true, attributeFilter: ["data-response-body", "href"]});
     return true;
 })()

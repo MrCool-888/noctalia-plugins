@@ -8,7 +8,7 @@
         if (!globalThis.sentByLauncher || !globalThis.noctaliaReply ||
             (globalThis.launcherPath !== path && globalThis.launcherPath !== "/")) return "other";
         if (document.querySelector('[data-testid="stop-button"], button[aria-label="Stop streaming"]') ||
-            document.querySelector("[data-noctalia-answer][data-dil-response]")) return "busy";
+            globalThis.noctaliaReply.streaming()) return "busy";
         globalThis.noctaliaReply.next();
         document.querySelectorAll("[data-noctalia-verified-until]").forEach(
             picker => delete picker.dataset.noctaliaVerifiedUntil);
@@ -93,6 +93,8 @@
     )].find(e => visible(e) && !e.disabled && e.getAttribute("aria-disabled") !== "true");
     if (!send || draft() !== question) return "filled";
     globalThis.sentByLauncher = guest ? "guest" : "sol";
+    globalThis.launcherQuestion = question;
     send.click();
+    if (turn) globalThis.noctaliaReply.sent();
     return globalThis.sentByLauncher;
 })

@@ -1,6 +1,6 @@
 id = "landon/chatgpt"
 name = "ChatGPT"
-version = "1.4.0"
+version = "1.5.0"
 plugin_api = 26
 author = "Landon"
 description = "Start a ChatGPT conversation from Noctalia, scroll through replies and ask follow-ups."
