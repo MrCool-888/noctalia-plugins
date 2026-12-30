@@ -26,4 +26,4 @@ lua tests/provider.lua
 python3 -B -m unittest discover -s tests
 ```
 
-Disable with `noctalia msg plugins disable landon/chatgpt`. To enable again, run `noctalia msg plugins enable landon/chatgpt`.
+To disable or re-enable the plugin, search for **ChatGPT** in the Noctalia plugin store and use its toggle.
