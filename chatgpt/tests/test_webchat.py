@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import sys
 import unittest
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import webchat as w
@@ -204,6 +205,51 @@ class Composer(unittest.TestCase):
         self.assertFalse(self.evaluate('<main><div data-response-body>Question</div></main>',
                                        "JSON.stringify(" + w.PRESENT + ")"))
 
+    def test_copy_shortcut_uses_only_rendered_reply(self):
+        page = """<main><div data-message-role="user">Private question</div>
+            <div data-message-role="assistant">First line<br>Second line 🌎
+                <span aria-hidden="true">Hidden</span><span data-assistant-message-actions>Actions</span>
+            </div></main><textarea>Private draft</textarea>"""
+        self.assertTrue(self.evaluate(page, "JSON.stringify(" + w.PRESENT + ")"))
+        result = w.Result.__new__(w.Result)
+        result.view, result.turn = self.view, 0
+        result.visible, result.finished = True, False
+        result.copy_button = Gtk.Button(label="Copy")
+        result.copy_timeout = None
+        event = SimpleNamespace(keyval=w.Gdk.KEY_c, state=w.Gdk.ModifierType.CONTROL_MASK)
+        with patch.object(Gtk, "Clipboard") as clipboard:
+            self.assertFalse(result.key(None, event))
+            event.keyval = w.Gdk.KEY_C
+            event.state |= w.Gdk.ModifierType.SHIFT_MASK
+            self.assertTrue(result.key(None, event))
+            # Wait for the previous evaluation in the same WebKit world.
+            self.evaluate(None, "JSON.stringify(true)")
+            clipboard.get.assert_called_once_with(w.Gdk.SELECTION_CLIPBOARD)
+            clipboard.get.return_value.set_text.assert_called_once_with("First line\nSecond line 🌎", -1)
+            self.assertEqual(result.copy_button.get_label(), "Copied")
+            GLib.source_remove(result.copy_timeout)
+            result.reset_copy()
+            self.assertEqual(result.copy_button.get_label(), "Copy")
+
+    def test_copy_ignores_late_results_and_empty_replies(self):
+        result = w.Result.__new__(w.Result)
+        result.view, result.turn = Mock(), 0
+        result.visible, result.finished = True, False
+        result.copy_button, result.copy_timeout = Mock(), None
+        with patch.object(Gtk, "Clipboard") as clipboard, patch.object(GLib, "timeout_add"):
+            for case in ("new turn", "closed", "empty"):
+                result.copy_reply()
+                callback = result.view.evaluate_javascript.call_args.args[-1]
+                result.view.evaluate_javascript_finish.return_value.to_string.return_value = (
+                    "   " if case == "empty" else "stale")
+                if case == "new turn":
+                    result.turn += 1
+                result.finished = case == "closed"
+                callback(result.view, None)
+                result.finished = False
+            clipboard.get.assert_not_called()
+            result.copy_button.set_label.assert_called_once_with("No text")
+
     def test_streaming_reply_is_visible_before_completion_and_keeps_position(self):
         page = """<main><button>Hidden composer</button>
             <div data-turn-response data-local-conversation-final-assistant>
@@ -221,6 +267,7 @@ class Composer(unittest.TestCase):
               getComputedStyle(document.querySelector('button')).visibility, reply.scrollTop]);
         })()"""
         self.assertEqual(self.evaluate(page, script), [True, "visible", "hidden", 320])
+        self.assertIn("Streaming", self.evaluate(None, "JSON.stringify(noctaliaReply.text())"))
         self.assertTrue(self.evaluate(None, """(() => {
             const final = document.createElement('div');
             final.setAttribute('data-response-body', '');
@@ -235,6 +282,7 @@ class Composer(unittest.TestCase):
                 getComputedStyle(final).visibility, final.scrollTop,
                 getComputedStyle(document.querySelector('button')).visibility]);
         })()"""), [True, "visible", 320, "hidden"])
+        self.assertTrue(self.evaluate(None, "JSON.stringify(noctaliaReply.text().startsWith('Complete'))"))
 
     def test_unrelated_streaming_content_stays_hidden(self):
         for html in [
@@ -321,6 +369,7 @@ class Composer(unittest.TestCase):
                 '<button data-testid="stop-button">Stop</button>');
             JSON.stringify(""" + w.PRESENT + ")"))
         self.assertEqual(ask("next", 1), "busy")
+        self.assertEqual(self.evaluate(None, "JSON.stringify(noctaliaReply.text())"), "First")
         self.assertTrue(self.evaluate(None, """
             document.querySelector('[data-testid="stop-button"]').remove();
             JSON.stringify(!!document.querySelector('[data-noctalia-answer]'))"""))
@@ -329,6 +378,7 @@ class Composer(unittest.TestCase):
             self.assertEqual(ask("next", turn), "sol")
             self.assertEqual(ask("next", turn), "sol")
             self.assertFalse(self.evaluate(None, "JSON.stringify(" + w.PRESENT + ")"))
+            self.assertEqual(self.evaluate(None, "JSON.stringify(noctaliaReply.text())"), "")
             self.assertEqual(self.evaluate(None, """
                 var thread = document.querySelector('[data-noctalia-answer]');
                 JSON.stringify([thread.querySelector('a').href,
@@ -342,6 +392,7 @@ class Composer(unittest.TestCase):
                     Array.from(document.querySelector('[data-noctalia-answer]').children, e => e.textContent),
                     document.querySelector('[data-testid]').dataset.count])"""),
                 [True, ["first", "First"] + ["next", "Next"] * turn, str(turn + 1)])
+            self.assertEqual(self.evaluate(None, "JSON.stringify(noctaliaReply.text())"), "Next")
         self.evaluate(None, """document.querySelector('form button').textContent = 'Other';
             JSON.stringify(true)""")
         self.assertEqual(ask("blocked", 3), "choose")

@@ -74,6 +74,8 @@
     }
     if (!present()) return false;
     globalThis.noctaliaReply = present;
+    // Only expose the rendered assistant turn. next() clears it before a follow-up.
+    present.text = () => reply?.isConnected ? reply.innerText : "";
     present.sent = appendQuestion;
     present.streaming = () => current?.hasAttribute("data-dil-response");
     present.next = () => {
