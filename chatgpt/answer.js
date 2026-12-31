@@ -1,6 +1,7 @@
 // Keep a single scroll surface while the site replaces streaming responses.
 (() => {
-    if (location.origin !== "https://chatgpt.com") return false;
+    const site = globalThis.webAssistant;
+    if (site ? !site.onChatPage() : location.origin !== "https://chatgpt.com") return false;
     if (globalThis.noctaliaReply) return globalThis.noctaliaReply();
 
     const root = document.documentElement;
@@ -12,6 +13,7 @@
     let current = null, reply = null;
     let previous = 0;
     function candidates() {
+        if (site) return site.answers();
         const signed = [...document.querySelectorAll("main [data-chatgpt-assistant-response]")]
             .map(turn => turn.querySelector("[data-response-body]") ||
                 (turn.closest("[data-turn-response][data-local-conversation-final-assistant]") &&
@@ -60,6 +62,7 @@
         const fresh = !current;
         if (!reply) appendQuestion();
         current = answer;
+        site?.rememberChat();
         globalThis.launcherPath = location.pathname;
         const contents = document.createDocumentFragment();
         copy(answer, contents);
@@ -75,7 +78,7 @@
     if (!present()) return false;
     globalThis.noctaliaReply = present;
     present.sent = appendQuestion;
-    present.streaming = () => current?.hasAttribute("data-dil-response");
+    present.streaming = () => site ? site.busy() : current?.hasAttribute("data-dil-response");
     present.next = () => {
         previous = candidates().length;
         current = reply = null;

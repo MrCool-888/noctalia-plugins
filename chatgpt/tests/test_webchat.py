@@ -1,6 +1,7 @@
 """Exercise real WebKit against offline, synthetic composer controls only."""
 import json
 from pathlib import Path
+from urllib.parse import urljoin
 from types import SimpleNamespace
 import sys
 import unittest
@@ -346,6 +347,93 @@ class Composer(unittest.TestCase):
             JSON.stringify(true)""")
         self.assertEqual(ask("blocked", 3), "choose")
         self.assertEqual(self.evaluate(None, "JSON.stringify(document.querySelector('textarea').value)"), "")
+
+    def test_web_providers_only_send_on_explicit_activation(self):
+        for key in ("gemini", "deepseek"):
+            site = w.SITES[key]
+            editor = ('<div class="ql-editor" role="textbox" contenteditable="true"></div>'
+                      if key == "gemini" else '<textarea id="chat-input"></textarea>')
+            html = editor + '<button aria-label="Send message" onclick="this.textContent += 1"></button>'
+            script = site.bootstrap + """; JSON.stringify([
+                webAssistant.compose(null), document.querySelector('button').textContent,
+                webAssistant.compose('hello 🌎'), webAssistant.compose('hello 🌎'),
+                webAssistant.compose('hello 🌎'), document.querySelector('button').textContent])"""
+            with self.subTest(site=key):
+                self.assertEqual(self.evaluate(html, script, site.url),
+                                 ["ready", "", "filled", "web", "web", "1"])
+                self.assertEqual(self.evaluate(html, script, w.URL),
+                                 ["setup", "", "setup", "setup", "setup", ""])
+                self.assertEqual(self.evaluate(html, script, urljoin(site.url, "/sign_in")),
+                                 ["setup", "", "setup", "setup", "setup", ""])
+
+    def test_deepseek_unlabeled_send_uses_enter_once(self):
+        site = w.SITES["deepseek"]
+        html = """<textarea id="chat-input" onkeydown="if (event.key === 'Enter') this.rows++"></textarea>
+                  <button onclick="this.textContent = 'wrong'"></button>"""
+        script = site.bootstrap + """; const ask = () => webAssistant.compose("hello");
+            JSON.stringify([ask(), ask(), ask(), document.querySelector("textarea").rows,
+                document.querySelector("button").textContent])"""
+        self.assertEqual(self.evaluate(html, script, site.url), ["filled", "web", "web", 3, ""])
+
+    def test_gemini_follow_up_stays_in_the_original_chat(self):
+        site = w.SITES["gemini"]
+        html = """<div class="ql-editor" role="textbox" contenteditable="true"></div>
+                  <button aria-label="Send message" onclick="document.querySelector('div').innerText=''; this.textContent += 1"></button>"""
+        script = site.bootstrap + """; const ask = () => webAssistant.compose("next", 1);
+            webAssistant.compose("first"); webAssistant.compose("first");
+            history.replaceState(null, "", "/app/first");
+            document.body.insertAdjacentHTML("beforeend",
+                "<model-response><message-content>Answer</message-content></model-response>");
+            const first = """ + w.PRESENT + """;
+            const stop = document.createElement("button");
+            stop.setAttribute("aria-label", "Stop response");
+            document.body.append(stop);
+            const busy = ask();
+            stop.remove();
+            const retry = ask();
+            history.replaceState(null, "", "/app/unrelated");
+            JSON.stringify([first, busy, retry, ask(), document.querySelector("button").textContent])"""
+        self.assertEqual(self.evaluate(html, script, site.url), [True, "busy", "filled", "other", "1"])
+
+    def test_web_providers_preserve_drafts_and_do_not_send_into_old_chats(self):
+        for key, html, old in [
+            ("gemini", '<div class="ql-editor" role="textbox" contenteditable="true">draft</div>',
+             "https://gemini.google.com/app/old"),
+            ("deepseek", '<textarea id="chat-input">draft</textarea>', "https://chat.deepseek.com/a/chat/s/old"),
+        ]:
+            site = w.SITES[key]
+            script = site.bootstrap + """; JSON.stringify(webAssistant.compose("other"))"""
+            with self.subTest(site=key):
+                self.assertEqual(self.evaluate(html, script, site.url), "draft")
+                self.assertEqual(self.evaluate(html, script, old), "other")
+                self.assertEqual(self.evaluate(html + '<dialog open>Consent</dialog>', script, site.url), "dialog")
+
+    def test_web_providers_render_only_their_current_answer(self):
+        for key, editor, reply in [
+            ("gemini", '<div class="ql-editor" role="textbox" contenteditable="true"></div>',
+             '<model-response><message-content><div class="markdown">Answer</div></message-content></model-response>'),
+            ("deepseek", '<textarea id="chat-input"></textarea>',
+             '<div class="ds-message"><div class="ds-think-content"><div class="ds-markdown">Hidden</div></div>'
+             '<div class="ds-markdown">Answer</div></div>'),
+        ]:
+            site = w.SITES[key]
+            html = editor + '<button aria-label="Send" onclick="document.querySelector(\'textarea\').value=\'\'"></button>'
+            if key == "gemini":
+                html = editor + '<button aria-label="Send message" onclick="document.querySelector(\'div\').innerText=\'\'"></button>'
+            code = site.bootstrap + """; const present = () => """ + w.PRESENT + """;
+                const ask = (s, n) => webAssistant.compose(s, n);
+                const add = text => document.body.insertAdjacentHTML("beforeend", text);
+                const answer = """ + json.dumps(reply) + """;
+                ask("one", 0); ask("one", 0);
+                add(answer);
+                const first = present();
+                const next = [ask("two", 1), ask("two", 1), present()];
+                add(answer.replace("Answer", "Second"));
+                JSON.stringify([first, next, present(),
+                    [...document.querySelector("[data-noctalia-answer]").children].map(e => e.textContent)])"""
+            with self.subTest(site=key):
+                self.assertEqual(self.evaluate(html, code, site.url),
+                                 [True, ["filled", "web", False], True, ["one", "Answer", "two", "Second"]])
 
     def test_deny_ambiguous(self):
         for model, level in [("GPT-6.2 Astra", "Instant"), ("GPT-6.2 Sol Work", "Instant"),
