@@ -1,9 +1,9 @@
 id = "landon/chatgpt"
 name = "ChatGPT"
-version = "1.5.0"
+version = "1.6.0"
 plugin_api = 26
 author = "Landon"
-description = "Start a ChatGPT conversation from Noctalia, scroll through replies and ask follow-ups."
+description = "Ask ChatGPT, Gemini or DeepSeek from Noctalia, copy replies and ask follow-ups."
 icon = "brand-openai"
 tags = ["launcher", "search", "chat"]
 dependencies = ["python", "python-gobject", "gtk3", "webkit2gtk-4.1", "gtk-layer-shell", "hyprland"]
@@ -18,13 +18,13 @@ include_in_global_search = false
 [[launcher_provider]]
 id = "gemini"
 entry = "gemini.luau"
-prefix = "gemini"
+prefix = "gemi"
 glyph = "sparkles"
 include_in_global_search = false
 
 [[launcher_provider]]
 id = "deepseek"
 entry = "deepseek.luau"
-prefix = "deepseek"
+prefix = "deep"
 glyph = "fish"
 include_in_global_search = false

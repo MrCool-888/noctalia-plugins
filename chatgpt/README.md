@@ -5,8 +5,8 @@ Open the launcher and type a command followed by a question.
 | Command | Website | Access |
 | --- | --- | --- |
 | `/gpt` | [ChatGPT](https://chatgpt.com/) | Guest or signed in with the supported model |
-| `/gemini` | [Gemini](https://gemini.google.com/app) | Guest where available, or sign in |
-| `/deepseek` | [DeepSeek](https://chat.deepseek.com/) | Sign in first |
+| `/gemi` | [Gemini](https://gemini.google.com/app) | Guest where available, or sign in |
+| `/deep` | [DeepSeek](https://chat.deepseek.com/) | Sign in first |
 
 Use **Sign in or change model** to open the selected website, then close the setup window. Gemini and DeepSeek use the mode selected on the site. Some sign-in flows may require a browser the site supports. If setup fails, the provider cannot use your regular browser's login.
 

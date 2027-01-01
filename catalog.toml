@@ -1,12 +1,12 @@
 [[plugin]]
 id = "landon/chatgpt"
 name = "ChatGPT"
-version = "1.5.0"
+version = "1.6.0"
 plugin_api = 26
 author = "Landon"
-description = "Start a ChatGPT conversation from Noctalia, scroll through replies and ask follow-ups."
+description = "Ask ChatGPT, Gemini or DeepSeek from Noctalia, copy replies and ask follow-ups."
 icon = "brand-openai"
 tags = ["launcher", "search", "chat"]
 deprecated = false
 added_at = 1798563668
-updated_at = 1798596885
+updated_at = 1798788688

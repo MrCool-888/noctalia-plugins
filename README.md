@@ -1,6 +1,6 @@
 # Web chat for Noctalia
 
-Ask a question from the Noctalia launcher and read streaming replies in a floating panel. Type `/gpt` for ChatGPT, `/gemini` for Google Gemini or `/deepseek` for DeepSeek. Each provider uses its own website session. No API keys are required.
+Ask a question from the Noctalia launcher and read streaming replies in a floating panel. Type `/gpt` for ChatGPT, `/gemi` for Google Gemini or `/deep` for DeepSeek. Each provider uses its own website session. No API keys are required.
 
 ## Install
 
@@ -23,7 +23,7 @@ noctalia msg plugins update mrcool
 
 ### 3. Enable ChatGPT
 
-Open the Noctalia plugin store, search for **ChatGPT** and enable it. Open the launcher, type `/gpt`, `/gemini` or `/deepseek` followed by a question and press Enter. Use **Sign in or change model** to set up the selected website. DeepSeek requires sign-in.
+Open the Noctalia plugin store, search for **ChatGPT** and enable it. Open the launcher, type `/gpt`, `/gemi` or `/deep` followed by a question and press Enter. Use **Sign in or change model** to set up the selected website. DeepSeek requires sign-in.
 
 ## Update or remove
 
