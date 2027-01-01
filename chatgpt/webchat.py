@@ -163,7 +163,42 @@ class Result:
         if event.keyval == Gdk.KEY_Escape:
             self.close()
             return True
+        modifiers = event.state & Gtk.accelerator_get_default_mod_mask()
+        if (Gdk.keyval_to_lower(event.keyval) == Gdk.KEY_c and
+                modifiers == (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)):
+            self.copy_reply()
+            return True
         return False
+
+    def copy_reply(self, *_):
+        if not self.visible or self.finished or not self.copy_button.get_sensitive():
+            return
+        turn = self.turn
+
+        def copied(view, result):
+            try:
+                text = view.evaluate_javascript_finish(result).to_string()
+            except GLib.Error:
+                text = ""
+            if self.finished or self.turn != turn or not self.visible:
+                return
+            has_text = bool(text.strip())
+            if has_text:
+                clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+                clipboard.set_text(text, -1)
+                clipboard.store()
+            self.copy_button.set_label("Copied" if has_text else "No text")
+            if self.copy_timeout:
+                GLib.source_remove(self.copy_timeout)
+            self.copy_timeout = GLib.timeout_add(1500, self.reset_copy)
+
+        self.view.evaluate_javascript(
+            'globalThis.noctaliaReply?.text() || ""', -1, "noctalia", None, None, copied)
+
+    def reset_copy(self):
+        self.copy_button.set_label("Copy")
+        self.copy_timeout = None
+        return GLib.SOURCE_REMOVE
 
     def click(self, window, event):
         rect = self.box.get_allocation()
@@ -183,6 +218,7 @@ class Result:
         self.check_started = None
         self.deadline = time.monotonic() + 18
         self.label.set_text("Sending follow-up…")
+        self.copy_button.set_label("Copy")
         self.entry.set_editable(False)
         self.send.set_sensitive(False)
         GLib.timeout_add(12, self.poll)
@@ -371,6 +407,12 @@ class Result:
         close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.BUTTON)
         close.connect("clicked", lambda *_: self.close())
         header.pack_end(close, False, False, 0)
+        self.copy_button = Gtk.Button(label="Copy")
+        self.copy_button.set_tooltip_text("Copy latest reply (Ctrl+Shift+C)")
+        self.copy_button.set_focus_on_click(False)
+        self.copy_button.connect("clicked", self.copy_reply)
+        self.copy_timeout = None
+        header.pack_end(self.copy_button, False, False, 0)
         self.box.pack_start(header, False, False, 0)
         self.box.pack_start(self.view, True, True, 0)
         footer = Gtk.Box(spacing=8)
@@ -378,6 +420,7 @@ class Result:
         self.entry.connect("activate", self.follow_up)
         self.send = Gtk.Button(label="Send")
         self.send.connect("clicked", self.follow_up)
+        self.send.bind_property("sensitive", self.copy_button, "sensitive")
         footer.pack_start(self.entry, True, True, 0)
         footer.pack_end(self.send, False, False, 0)
         self.box.pack_end(footer, False, False, 0)
