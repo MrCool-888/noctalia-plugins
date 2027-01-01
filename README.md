@@ -1,4 +1,4 @@
-# Web chat for Noctalia
+# AI chat for Noctalia
 
 Ask a question from the Noctalia launcher and read streaming replies in a floating panel. Type `/gpt` for ChatGPT, `/gemi` for Google Gemini or `/deep` for DeepSeek. Each provider uses its own website session. No API keys are required.
 
@@ -21,12 +21,12 @@ noctalia msg plugins source add mrcool git https://github.com/MrCool-888/noctali
 noctalia msg plugins update mrcool
 ```
 
-### 3. Enable ChatGPT
+### 3. Enable AI chat
 
-Open the Noctalia plugin store, search for **ChatGPT** and enable it. Open the launcher, type `/gpt`, `/gemi` or `/deep` followed by a question and press Enter. Use **Sign in or change model** to set up the selected website. DeepSeek requires sign-in.
+Open the Noctalia plugin store, search for **AI chat** and enable it. Open the launcher, type `/gpt`, `/gemi` or `/deep` followed by a question and press Enter. Use **Sign in or change model** to set up the selected website. DeepSeek requires sign-in.
 
 ## Update or remove
 
-Run `noctalia msg plugins update mrcool` to refresh this source. To remove it, disable **ChatGPT** in the plugin store and run `noctalia msg plugins source remove mrcool`.
+Run `noctalia msg plugins update mrcool` to refresh this source. To remove it, disable **AI chat** in the plugin store and run `noctalia msg plugins source remove mrcool`.
 
 These unofficial integrations depend on the websites’ editors and reply layouts. Website changes can affect sending and displaying replies.

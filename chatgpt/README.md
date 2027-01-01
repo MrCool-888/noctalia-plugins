@@ -1,4 +1,4 @@
-# Web chat for Noctalia
+# AI chat for Noctalia
 
 Open the launcher and type a command followed by a question.
 
@@ -40,4 +40,4 @@ lua tests/provider.lua
 python3 -B -m unittest discover -s tests
 ```
 
-To disable or re-enable the plugin, search for **ChatGPT** in the Noctalia plugin store and use its toggle.
+To disable or re-enable the plugin, search for **AI chat** in the Noctalia plugin store and use its toggle.

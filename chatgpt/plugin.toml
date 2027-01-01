@@ -1,6 +1,6 @@
 id = "landon/chatgpt"
-name = "ChatGPT"
-version = "1.6.0"
+name = "AI chat"
+version = "1.6.1"
 plugin_api = 26
 author = "Landon"
 description = "Ask ChatGPT, Gemini or DeepSeek from Noctalia, copy replies and ask follow-ups."
