@@ -27,11 +27,12 @@ launcher = {
     setResults = function(_, results) rows = results end,
     setQuery = function(text) rewritten = text end
 }
+package.loaded["./launcher.luau"] = dofile("launcher.luau")
 dofile("provider.luau")
 
 local function marker()
     for path in pairs(files) do
-        if path:match("/ask%-%d+$") then return path end
+        if path:match("/ask%-%w+%-%d+$") then return path end
     end
 end
 
@@ -106,3 +107,23 @@ streams[4].callback({title = "after exit"})
 assert(rows == before, "callback after exit must be ignored")
 
 print("Launcher preload tests passed")
+
+for id, title in pairs({gemini = "Gemini", deepseek = "DeepSeek"}) do
+    package.loaded["./launcher.luau"] = dofile("launcher.luau")
+    dofile(id .. ".luau")
+    onQuery("private draft")
+    assert(rows[1].title:find("Ask " .. title, 1, true))
+    local path = marker()
+    assert(path:find("/ask-" .. id .. "-", 1, true))
+    assert(streams[#streams].cmd:match("'" .. id .. "'$"))
+    assert(not files[path .. ".send"])
+    onActivate("ask")
+    assert(files[path .. ".send"] == "private draft")
+    onExit()
+    assert(not next(files))
+    onQuery("")
+    onActivate("setup")
+    assert(actions[#actions][3] == "--setup" and actions[#actions][4] == id)
+    assert(not next(files))
+end
+print("Website provider routing and cancellation tests passed")

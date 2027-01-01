@@ -1,4 +1,4 @@
-"""Render a live ChatGPT turn inside the Noctalia results area on Hyprland."""
+"""Render a live web chat turn inside the Noctalia results area on Hyprland."""
 import ctypes
 import fcntl
 import json
@@ -9,6 +9,8 @@ import subprocess
 import sys
 import time
 from urllib.parse import urlsplit
+
+from sites import CHATGPT, SITES
 
 DATA = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "noctalia-chatgpt"
 LIB = DATA / "gtk/usr/lib"
@@ -24,49 +26,52 @@ gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell as Layer, WebKit2
 
 ROOT = Path(GLib.get_user_runtime_dir()) / "noctalia-chatgpt"
-URL = "https://chatgpt.com/"
-SCRIPT = Path(__file__).with_name("composer.js").read_text()
+URL = CHATGPT.url
+SCRIPT = CHATGPT.composer
 STYLE = Path(__file__).with_name("answer.css").read_text()
 PRESENT = Path(__file__).with_name("answer.js").read_text()
 
 
-def install_mask(view):
+def install_mask(view, site=CHATGPT):
     # Never map a surface that has painted the unfiltered page. Setup uses a
     # separate WebView without this stylesheet.
     # Keep the isolated world alive between asynchronous evaluations.
     view.get_user_content_manager().add_script(WebKit2.UserScript.new_for_world(
-        "globalThis.launcherTurn = 0", WebKit2.UserContentInjectedFrames.TOP_FRAME,
+        site.bootstrap, WebKit2.UserContentInjectedFrames.TOP_FRAME,
         WebKit2.UserScriptInjectionTime.START, "noctalia", None, None))
     view.set_background_color(Gdk.RGBA(0, 0, 0, 1))
     view.get_user_content_manager().add_style_sheet(WebKit2.UserStyleSheet.new(
         STYLE, WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserStyleLevel.USER, None, None))
 
 
-def report(title, detail, finished=False, icon="brand-openai", ready=False):
+def report(title, detail, finished=False, icon=None, ready=False):
     print(json.dumps(dict(title=title, detail=detail, finished=finished, icon=icon, ready=ready)), flush=True)
 
 
-def web_context():
-    cache = Path(GLib.get_user_cache_dir()) / "noctalia-chatgpt"
-    for directory in [DATA, cache]:
+def web_context(site=CHATGPT):
+    # Never share the selected site's cookies or storage with another provider.
+    data = DATA.with_name("noctalia-" + site.key)
+    cache = Path(GLib.get_user_cache_dir()) / ("noctalia-" + site.key)
+    for directory in [data, cache]:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    manager = WebKit2.WebsiteDataManager(base_data_directory=str(DATA), base_cache_directory=str(cache))
+    manager = WebKit2.WebsiteDataManager(base_data_directory=str(data), base_cache_directory=str(cache))
     manager.get_cookie_manager().set_persistent_storage(
-        str(DATA / "cookies.sqlite"), WebKit2.CookiePersistentStorage.SQLITE)
+        str(data / "cookies.sqlite"), WebKit2.CookiePersistentStorage.SQLITE)
     return WebKit2.WebContext.new_with_website_data_manager(manager)
 
 
-def setup(view):
-    window = Gtk.Window(title="ChatGPT setup")
+def setup(view, site=CHATGPT):
+    window = Gtk.Window(title=site.name + " setup")
     window.set_default_size(760, 620)
-    bar = Gtk.HeaderBar(show_close_button=True, title="chatgpt.com",
-                        subtitle="Choose GPT-6.2 Sol and Instant, then close this window.")
+    subtitle = ("Choose GPT-6.2 Sol and Instant, then close this window." if site == CHATGPT
+                else "Sign in if needed, then close this window and return to the launcher.")
+    bar = Gtk.HeaderBar(show_close_button=True, title=urlsplit(site.url).netloc, subtitle=subtitle)
     window.set_titlebar(bar)
     window.add(view)
     view.connect("notify::uri", lambda v, _: bar.set_title(urlsplit(v.get_uri() or "").netloc))
     window.connect("destroy", Gtk.main_quit)
     window.show_all()
-    view.load_uri(URL)
+    view.load_uri(site.url)
     Gtk.main()
 
 
@@ -121,7 +126,9 @@ def place(window, location):
 
 
 class Result:
-    def __init__(self, view, path, location):
+    def __init__(self, view, path, location, site=CHATGPT):
+        self.site = site
+        self.script = site.composer
         self.path = path
         self.view = view
         self.window = Gtk.Window()
@@ -144,7 +151,7 @@ class Result:
         self.host = Gtk.OffscreenWindow()
         self.host.set_default_size(self.box.get_size_request()[0], self.box.get_size_request()[1] - 110)
         view.get_settings().set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER)
-        install_mask(view)
+        install_mask(view, site)
         self.host.add(view)
         self.host.show_all()
         view.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
@@ -214,7 +221,7 @@ class Result:
         self.pending = True
         self.turn += 1
         self.model = None
-        self.composer = SCRIPT + "(" + json.dumps(question) + f", {self.turn})"
+        self.composer = self.script + "(" + json.dumps(question) + f", {self.turn})"
         self.check_started = None
         self.deadline = time.monotonic() + 18
         self.label.set_text("Sending follow-up…")
@@ -249,8 +256,10 @@ class Result:
             return False
         return True
 
-    def close(self, title="Ask ChatGPT", detail="Press Enter to return to your question."):
-        if self.visible and title != "Ask ChatGPT" and not self.finished:
+    def close(self, title=None, detail="Press Enter to return to your question."):
+        default = "Ask " + self.site.name
+        title = title or default
+        if self.visible and title != default and not self.finished:
             self.pending = False
             self.label.set_text(title + " · " + detail)
             self.entry.set_editable(False)
@@ -283,7 +292,7 @@ class Result:
 
     def failed(self, view, event, uri, error):
         if not self.visible:
-            self.close("ChatGPT did not load", "Check your connection and press Enter to go back.")
+            self.close(self.site.name + " did not load", "Check your connection and press Enter to go back.")
         return True
 
     def watchdog(self):
@@ -295,8 +304,8 @@ class Result:
             if self.ready and self.composer is None:
                 return self.close()
             if self.model:
-                return self.close("No reply appeared", "ChatGPT may have reached a limit. No automatic retry.")
-            return self.close("ChatGPT needs attention", "Use Sign in or change model to check access.")
+                return self.close("No reply appeared", self.site.name + " may have reached a limit. No automatic retry.")
+            return self.close(self.site.name + " needs attention", "Use Sign in or change model to check access.")
         return True
 
     def poll(self):
@@ -318,7 +327,7 @@ class Result:
                 self.delivery.unlink(missing_ok=True)
                 if not question or not self.path.exists():
                     return self.close()
-                self.composer = SCRIPT + "(" + json.dumps(question) + ")"
+                self.composer = self.script + "(" + json.dumps(question) + ")"
                 self.deadline = time.monotonic() + 18
                 self.check_started = None
             elif self.ready:
@@ -326,7 +335,7 @@ class Result:
         # Poll faster only while advancing the short picker and send steps.
         sending = self.composer is not None and not self.model
         self.poll_timer = GLib.timeout_add(12 if sending else 50, self.poll)
-        script = PRESENT if self.model else (self.composer or SCRIPT + "(null)")
+        script = PRESENT if self.model else (self.composer or self.script + "(null)")
         self.waiting = True
         self.view.evaluate_javascript(script, -1, "noctalia", None, None, self.checked)
         return False
@@ -346,6 +355,8 @@ class Result:
             return
         state = value.to_string()
         if state == "busy":
+            # The page refused this follow-up before advancing its turn.
+            self.turn -= 1
             GLib.source_remove(self.poll_timer)
             self.pending = False
             self.entry.set_editable(True)
@@ -355,28 +366,30 @@ class Result:
             self.ready = True
             self.deadline = time.monotonic() + 90
             report("Ready", "Press Enter to send", ready=True)
-        elif state in ("guest", "sol"):
-            self.model = "Free · Signed out" if state == "guest" else "GPT-6.2 Sol · Instant"
+        elif state == "setup":
+            self.close(self.site.name + " needs setup", "Choose Sign in or change model. No question sent.")
+        elif state in ("guest", "sol", "web"):
+            self.model = {"guest": "Free · Signed out", "sol": "GPT-6.2 Sol · Instant", "web": "Web"}[state]
             self.deadline = time.monotonic() + 50
             if self.visible:
                 self.entry.set_text("")
                 self.entry.set_editable(True)
                 self.entry.grab_focus()
-                self.label.set_text("Waiting for ChatGPT…")
+                self.label.set_text(f"Waiting for {self.site.name}…")
             else:
-                report("Waiting for ChatGPT…", self.model + "   ·   Escape to close", icon="loader")
+                report(f"Waiting for {self.site.name}…", self.model + "   ·   Escape to close", icon="loader")
         elif state == "wrong-model":
             self.close("No question sent", "Choose GPT-6.2 Sol and Instant in setup, or sign out to use Free.")
         elif state in ("choose", "checking", "dialog"):
             if self.check_started is None:
                 self.check_started = time.monotonic()
                 if self.visible:
-                    self.label.set_text("Checking ChatGPT model…")
+                    self.label.set_text(f"Checking {self.site.name}…")
                 else:
-                    report("Checking ChatGPT model…", "Escape to close", icon="loader")
+                    report(f"Checking {self.site.name}…", "Escape to close", icon="loader")
             elif time.monotonic() - self.check_started > 4:
                 if state == "dialog":
-                    self.close("ChatGPT needs attention", "Open setup to review the prompt from ChatGPT.")
+                    self.close(self.site.name + " needs attention", "Open setup to review the prompt from " + self.site.name + ".")
                 else:
                     self.close("Could not verify GPT-6.2 Sol Instant", "No question sent. Check the model in setup.")
         elif state == "filled":
@@ -387,7 +400,7 @@ class Result:
     def show(self):
         if self.visible:
             self.pending = False
-            self.label.set_text("ChatGPT  ·  " + self.model)
+            self.label.set_text(self.site.name + "  ·  " + self.model)
             self.send.set_sensitive(True)
             return
         try:
@@ -402,7 +415,7 @@ class Result:
         self.host.remove(self.view)
         self.view.set_can_focus(False)
         header = Gtk.Box(spacing=8)
-        self.label = Gtk.Label(label="ChatGPT  ·  " + self.model, xalign=0, wrap=True)
+        self.label = Gtk.Label(label=self.site.name + "  ·  " + self.model, xalign=0, wrap=True)
         header.pack_start(self.label, True, True, 0)
         close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.BUTTON)
         close.connect("clicked", lambda *_: self.close())
@@ -434,19 +447,19 @@ class Result:
         self.entry.grab_focus()
 
     def run(self):
-        self.view.load_uri(URL)
+        self.view.load_uri(self.site.url)
         Gtk.main()
         self.watch.close()
         self.window.destroy()
         self.host.destroy()
 
 
-def main(arg):
+def main(arg, site=CHATGPT):
     os.umask(0o077)
     GLib.set_prgname("NoctaliaLauncherChat")
     ROOT.mkdir(mode=0o700, exist_ok=True)
     path = None if arg == "--setup" else Path(arg)
-    if path and (path.parent != ROOT or not path.name.startswith("ask-")):
+    if path and (path.parent != ROOT or not path.name.startswith(f"ask-{site.key}-")):
         return
     try:
         if path:
@@ -454,9 +467,10 @@ def main(arg):
                 return
             location = panel()
             if not location:
-                report("Ask ChatGPT", "", True)
+                report("Ask " + site.name, "", True)
                 return
-        with (ROOT / "session.lock").open("w") as lock:
+        lock_name = "session.lock" if site == CHATGPT else site.key + ".lock"
+        with (ROOT / lock_name).open("w") as lock:
             # Let a just-cancelled warmup release the profile before setup
             # or a replacement request opens it.
             until = time.monotonic() + 1
@@ -468,16 +482,16 @@ def main(arg):
                     break
                 except BlockingIOError:
                     if time.monotonic() >= until:
-                        report("ChatGPT is already open", "Close setup or the previous answer first.", True)
+                        report(site.name + " is already open", "Close setup or the previous answer first.", True)
                         return
                     time.sleep(0.05)
-            view = WebKit2.WebView.new_with_context(web_context())
+            view = WebKit2.WebView.new_with_context(web_context(site))
             if path:
-                Result(view, path, location).run()
+                Result(view, path, location, site).run()
             else:
-                setup(view)
+                setup(view, site)
     except Exception as exc:
-        report("ChatGPT could not start", type(exc).__name__ + " · Check your launcher and WebKit.", True)
+        report(site.name + " could not start", type(exc).__name__ + " · Check your launcher and WebKit.", True)
     finally:
         if path:
             path.unlink(missing_ok=True)
@@ -485,4 +499,4 @@ def main(arg):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], SITES[sys.argv[2]] if len(sys.argv) > 2 else CHATGPT)

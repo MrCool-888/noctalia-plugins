@@ -14,3 +14,17 @@ entry = "provider.luau"
 prefix = "gpt"
 glyph = "brand-openai"
 include_in_global_search = false
+
+[[launcher_provider]]
+id = "gemini"
+entry = "gemini.luau"
+prefix = "gemini"
+glyph = "sparkles"
+include_in_global_search = false
+
+[[launcher_provider]]
+id = "deepseek"
+entry = "deepseek.luau"
+prefix = "deepseek"
+glyph = "fish"
+include_in_global_search = false
